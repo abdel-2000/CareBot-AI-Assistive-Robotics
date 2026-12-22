@@ -7,7 +7,7 @@ asks for confirmation, brings the glass to the person's mouth, tilts it sip by s
 An LLM can propose what to do, but **every motion must pass a deterministic Safety Controller**,
 and the person can **stop the arm at any time** by voice (5 languages) or keyboard.
 
-[![tests](https://github.com/abdel-2000/so101-carebot/actions/workflows/tests.yml/badge.svg)](https://github.com/abdel-2000/so101-carebot/actions)
+[![tests](https://github.com/abdel-2000/CareBot-AI-Assistive-Robotics/actions/workflows/tests.yml/badge.svg)](https://github.com/abdel-2000/CareBot-AI-Assistive-Robotics/actions)
 ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![license](https://img.shields.io/badge/license-MIT-green)
 
 > 🇮🇹 Versione italiana più sotto · Code comments and log messages are mostly in Italian.
@@ -67,8 +67,8 @@ glass, moves away from the face, puts the glass back and goes home — through t
 ## Quick start (no robot, no GPU)
 
 ```bash
-git clone https://github.com/abdel-2000/so101-carebot.git
-cd so101-carebot
+git clone https://github.com/abdel-2000/CareBot-AI-Assistive-Robotics.git
+cd CareBot-AI-Assistive-Robotics
 python3 -m venv .venv && .venv/bin/pip install pytest numpy
 .venv/bin/python main.py --say "voglio bere"          # dry run: full agent pipeline, 28-step plan
 .venv/bin/python -m pytest -q                          # 117 tests run here, the rest skip without optional deps

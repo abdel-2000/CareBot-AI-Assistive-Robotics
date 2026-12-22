@@ -1,0 +1,281 @@
+{
+  "_note": "V7: valori della scena so101_bere_v7 (stessa base e stessi bicchieri della v4), nel sistema della BASE. --sim: bicchiere da YOLOE; --webcam: bocca da mouth_tracking; --ik: giunti con la IK; --backend mujoco: simulazione locale.",
+  "robot": {
+    "model": "SO-101",
+    "base_position_m": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "max_reach_m": 0.45,
+    "lift_height_m": 0.08,
+    "_reach_note": "controllo approssimato dalla base; il controllo vero arriva con l'IK (V7)",
+    "pre_mouth_offset_m": 0.12,
+    "speed_m_s": 0.1,
+    "speed_near_person_m_s": 0.03,
+    "min_step_s": 0.5,
+    "free_move_s": 3.0,
+    "serve_offset_m": 0.05,
+    "serve_dz_m": -0.03,
+    "near_mouth_offset_m": 0.08,
+    "joint_speed_rad_s": 0.4,
+    "joint_speed_near_person_rad_s": 0.12,
+    "gripper_s": 1.0,
+    "transport_height_m": 0.23,
+    "drink": {
+      "enabled": true,
+      "sips_deg": [
+        25.0,
+        32.0
+      ],
+      "approach_tilt_deg": 15.0,
+      "far_m": 0.08,
+      "close_m": 0.03,
+      "gap_m": 0.006,
+      "lip_dz_m": -0.002,
+      "hold_s": 1.6,
+      "contact_speed_m_s": 0.01,
+      "tilt_speed_deg_s": 8.0,
+      "glass_height_m": 0.09,
+      "glass_radius_m": 0.03,
+      "_note": "V8: come la bevuta di so101_bere_v7/src/ciclo_bere.py (bordo sul labbro inferiore, 15 gradi a 3 cm, sorsi inclinando attorno al bordo)",
+      "water": {
+        "fill_level_m": 0.08,
+        "rim_m": 0.09,
+        "bottom_m": 0.0042,
+        "radius_m": 0.0276,
+        "max_sip_ml": 15.0,
+        "_note": "V8.1: livello lungo l'asse dal fondo esterno. Nella scena l'acqua arriva a 59 mm: a 25-32 gradi NON raggiunge il bordo. 80 mm = bicchiere pieno quasi al 90%. Sul robot vero il livello andrà misurato dalla camera."
+      }
+    }
+  },
+  "scene": {
+    "objects": {
+      "glass": {
+        "position_m": [
+          -0.0001,
+          -0.3002,
+          0.045
+        ],
+        "confidence": 0.93
+      }
+    },
+    "person": {
+      "mouth_position_m": [
+        0.0458,
+        0.2633,
+        0.2846
+      ],
+      "mouth_open": true,
+      "reliability": 0.9
+    }
+  },
+  "backend": "dry_run",
+  "voice": {
+    "stt_model": "small",
+    "stt_device": "cpu",
+    "stt_compute_type": "int8",
+    "record_seconds": 4,
+    "mic_device": "default",
+    "min_lang_prob": 0.5,
+    "languages": [
+      "it",
+      "en",
+      "fr",
+      "ar"
+    ],
+    "piper_voices_dir": "models/piper",
+    "piper_voices": {
+      "en": "en_US-lessac-medium",
+      "it": "it_IT-paola-medium",
+      "fr": "fr_FR-siwis-medium",
+      "ar": "ar_JO-kareem-medium"
+    },
+    "preferred_lang": "it",
+    "retry_below_prob": 0.6,
+    "_retry_note": "V5.4: se Whisper riconosce una lingua diversa da preferred_lang con probabilità < retry_below_prob, ritrascrive in preferred_lang (es. 'or la bocassette' en 0.23 -> italiano)",
+    "noise_max_no_speech": 0.6,
+    "noise_min_avg_logprob": -1.0,
+    "_noise_note": "V5.5: il rumore si riconosce dalla QUALITÀ della trascrizione (no_speech_prob, avg_logprob), non dalla probabilità della lingua (che è bassa anche per frasi giuste ritrascritte).",
+    "stop_min_rms": 150,
+    "_stop_note": "V9.0.5: stop a voce. stop_stt_model = Whisper 'base' scaricato a mano in models/whisper-base (veloce: ~0,7 s). stop_min_rms 150 (silenzio 40-70 sul PC di Abdellatif). Lingua scelta da Whisper; se non è it/en/fr/ar, lo stesso audio viene riascoltato in italiano. Parola SICURA (qualità >= stop_sure_logprob, rumore <= stop_sure_noise) = stop subito, altrimenti 2 volte entro stop_confirm_s. Misura: python -m safety.prova_stop_voce",
+    "stop_sure_logprob": -1.0,
+    "stop_sure_noise": 0.45,
+    "stop_max_noise": 0.6,
+    "stop_confirm_s": 2.5,
+    "stop_stt_model": "models/whisper-base"
+  },
+  "perception": {
+    "source": "config",
+    "python": "~/cwml_venv/bin/python",
+    "scene_dir": "~/so101_bere_v7",
+    "camera": "cam_tavolo",
+    "save_image": "logs/perception_last.png",
+    "timeout_s": 180,
+    "min_confidence": 0.25,
+    "mujoco_gl": "egl",
+    "_mujoco_gl_note": "senza egl: segfault (codice 139) quando MuJoCo disegna la foto insieme a PyTorch/YOLOE (11 dic)"
+  },
+  "human_tracking": {
+    "udp_host": "127.0.0.1",
+    "udp_port": 5005,
+    "wait_s": 5.0,
+    "max_age_s": 1.0,
+    "min_valid_streak": 15,
+    "min_reliability": 0.7,
+    "_placeholder_note": "PROVVISORIO, non calibrato: webcam immaginata 20 cm dietro la base e 25 cm sopra, che guarda in avanti (+x). Serve solo per il dry-run. Con la calibrazione ArUco di mouth_tracking_v1 (tasto A) arriva bocca_robot_m e questo non viene usato.",
+    "T_base_cam_placeholder": [
+      [
+        0,
+        0,
+        1,
+        -0.2
+      ],
+      [
+        -1,
+        0,
+        0,
+        0.0
+      ],
+      [
+        0,
+        -1,
+        0,
+        0.25
+      ],
+      [
+        0,
+        0,
+        0,
+        1
+      ]
+    ]
+  },
+  "llm": {
+    "model": "ollama_chat/qwen3:4b",
+    "ollama_url": "http://localhost:11434",
+    "_note": "V5.2: qwen3:4b senza 'thinking' (più veloce; il ragionamento non viene mai detto alla persona). default_lang: lingua delle risposte quando non si capisce la lingua del testo.",
+    "think": false,
+    "default_lang": "it"
+  },
+  "safety": {
+    "_note": "V6.1: Safety Controller indipendente dall'LLM. Controlli SOFTWARE: non sostituiscono validazione fisica e arresto d'emergenza hardware.",
+    "workspace": {
+      "max_reach_m": 0.45,
+      "z_min_m": 0.0,
+      "z_max_m": 0.45
+    },
+    "joint_limits_rad": {
+      "shoulder_pan": [
+        -1.91986,
+        1.91986
+      ],
+      "shoulder_lift": [
+        -1.74533,
+        1.74533
+      ],
+      "elbow_flex": [
+        -1.74533,
+        1.5708
+      ],
+      "wrist_flex": [
+        -1.65806,
+        1.65806
+      ],
+      "wrist_roll": [
+        -2.79253,
+        2.79253
+      ],
+      "gripper": [
+        -0.174533,
+        1.74533
+      ]
+    },
+    "joint_margin_rad": 0.05,
+    "cooldown_s": 30,
+    "velocity": {
+      "max_linear_m_s": 0.15,
+      "max_linear_near_person_m_s": 0.05,
+      "max_joint_rad_s": 0.52,
+      "max_joint_near_person_rad_s": 0.14,
+      "_note": "0.52 rad/s ~ 30 gradi/s e 0.14 ~ 8 gradi/s, come so101_reale_v4/config.json",
+      "max_gripper_rad_s": 1.2,
+      "max_contact_m_s": 0.015
+    },
+    "watchdog": {
+      "step_timeout_factor": 2.0,
+      "step_timeout_margin_s": 2.0,
+      "task_max_s": 360
+    },
+    "require_confirmation": true,
+    "confirmation_timeout_s": 20,
+    "drink": {
+      "max_tilt_deg": 40.0
+    }
+  },
+  "motion": {
+    "scene_xml": "~/so101_bere_v7/scena/scena_so101.xml",
+    "max_ik_error_m": 0.003,
+    "_note": "IK dell'utente (motion/so101_ik.py = copia di so101_bere_v7/src/so101_ik.py)",
+    "grasp_center_in_gripper_m": [
+      0.0201,
+      0.0001,
+      -0.0836
+    ],
+    "_grasp_note": "centro geometrico del bicchiere nella pinza dopo la presa, misurato in MuJoCo 3.17 (G_LOC dell'IK = 0.027, 0, -0.078)"
+  },
+  "backend_mujoco": {
+    "target_body": "bicchiere_acqua",
+    "camera": "vista_video",
+    "max_penetration_m": 0.002,
+    "hold_tolerance_m": 0.04,
+    "joint_tolerance_rad": 0.15,
+    "max_disturbance_m": 0.01,
+    "max_lip_compression_m": 0.008
+  },
+  "lerobot": {
+    "port": "/dev/ttyACM0",
+    "id": "carebot_so101",
+    "calibrated": false,
+    "_calibrated_note": "Metti true SOLO dopo aver misurato segni e offset con: python -m backends.leggi_so101 (braccio a mano in posa HOME).",
+    "joint_map": {
+      "shoulder_pan": {
+        "sign": 1,
+        "offset_deg": 0.0
+      },
+      "shoulder_lift": {
+        "sign": 1,
+        "offset_deg": 0.0
+      },
+      "elbow_flex": {
+        "sign": 1,
+        "offset_deg": 0.0
+      },
+      "wrist_flex": {
+        "sign": 1,
+        "offset_deg": 0.0
+      },
+      "wrist_roll": {
+        "sign": 1,
+        "offset_deg": 0.0
+      }
+    },
+    "gripper_map": {
+      "closed_rad": 0.0,
+      "open_rad": 1.0,
+      "closed_pct": 0.0,
+      "open_pct": 60.0
+    },
+    "max_relative_target_deg": 5.0,
+    "rate_hz": 30.0,
+    "time_scale": 2.0,
+    "track_tol_rad": 0.15,
+    "track_time_s": 0.3,
+    "settle_s": 1.5,
+    "joint_tol_rad": 0.1,
+    "stage": "senza_persona",
+    "min_mannequin_cycles": 5,
+    "cycles_log": "logs/cicli_robot_vero.jsonl",
+    "_note": "V10. time_scale 2 = metà velocità per le prime prove. Stadi R16: senza_persona -> manichino -> persona."
+  }
+}

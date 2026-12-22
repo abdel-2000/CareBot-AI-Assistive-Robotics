@@ -1,0 +1,11 @@
+# CareBot V7 — testati con Python 3.10
+# Installa SOLO in ~/carebot_venv:  ~/carebot_venv/bin/pip install -r requirements.txt
+faster-whisper==1.2.1
+piper-tts==1.9.0
+# V5: cervello LLM (Google ADK + LiteLLM per parlare con Ollama)
+google-adk==2.11.0
+litellm==1.113.2
+# V7: IK + simulazione locale. MuJoCo FISSATO a 3.17.0 (come so101_venv): con 4.1 la fisica
+# dei contatti cambia e la presa del bicchiere scivola (provato il 14 dic).
+mujoco==3.17.0
+scipy==1.15.3

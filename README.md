@@ -1,0 +1,139 @@
+# SO-101 CareBot
+
+**A multi-agent assistive robot that helps a person drink — built simulation-first, ready for the real SO-101 arm.**
+
+The person says *"voglio bere"* / *"I want to drink"*. CareBot finds the glass, plans the motion,
+asks for confirmation, brings the glass to the person's mouth, tilts it sip by sip, and puts it back.
+An LLM can propose what to do, but **every motion must pass a deterministic Safety Controller**,
+and the person can **stop the arm at any time** by voice (5 languages) or keyboard.
+
+[![tests](https://github.com/abdel-2000/so101-carebot/actions/workflows/tests.yml/badge.svg)](https://github.com/abdel-2000/so101-carebot/actions)
+![python](https://img.shields.io/badge/python-3.10%2B-blue) ![license](https://img.shields.io/badge/license-MIT-green)
+
+> 🇮🇹 Versione italiana più sotto · Code comments and log messages are mostly in Italian.
+
+---
+
+## Why this project
+
+Assistive robotics must be **useful** and **provably careful**. CareBot explores how to combine
+modern AI (speech, vision, LLM reasoning) with **hard safety rules that the AI cannot bypass**,
+on a low-cost open-source arm ([SO-101](https://github.com/TheRobotStudio/SO-ARM100)).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    V[Voice<br/>Whisper STT · Piper TTS] --> C[Conversation Agent]
+    C --> O[Orchestrator Agent]
+    B[LLM brain<br/>Google ADK + Ollama<br/>optional] -. proposes .-> O
+    O --> P[Perception Agent<br/>glass position]
+    O --> H[Human Tracking Agent<br/>mouth position]
+    O --> M[Motion Agent<br/>trajectory + IK]
+    M --> T[Digital Twin Agent<br/>MuJoCo collision check]
+    O ==> S{{Safety Controller<br/>R1–R16}}
+    S ==>|approved plan + SHA-1 token| E[Execution Agent]
+    E --> BK[Backend]
+    BK --> D1[dry_run]
+    BK --> D2[MuJoCo sim]
+    BK --> D3[fake SO-101]
+    BK --> D4[LeRobot · real SO-101<br/>read-only by default]
+    X[StopMonitor<br/>voice + keyboard] -. STOP .-> E
+```
+
+Agents talk through a small message bus (`protocols/`). The Execution Agent only runs a plan
+whose fingerprint matches the one the Safety Controller approved — a plan changed after approval is rejected.
+
+## Safety Controller (deterministic, `safety/safety_controller.py`)
+
+| Rule | What it enforces |
+|---|---|
+| R1 | Emergency stop words, also similar spellings ("pasta" → "basta"); IT / EN / FR / AR (+ Cyrillic Whisper outputs) |
+| R2–R4 | Joint limits, workspace, velocity — slower near the person |
+| R5 | Watchdog / timeouts per step and per task |
+| R6 | Valid, calibrated coordinates |
+| R7 | Near the person every step requires valid mouth tracking |
+| R8 | Collision check (MuJoCo twin); a real robot without a check is refused |
+| R9 | Explicit user confirmation ("sì") before executing |
+| R10 | Only the approved plan can run (SHA-1 token) |
+| R11 | Every decision logged (JSONL) |
+| R12–R14 | Drinking: max tilt, tilt only near the mouth, mouth must be open, contact speed limit |
+| R15 | A new task starts only from HOME with an empty gripper |
+| R16 | Real-robot stages: `senza_persona` → `manichino` → `persona` (only after 5 logged mannequin cycles) |
+
+Plus a **safe return** after a stop ("riprendi" → "torna a casa" → "sì"): the arm straightens the
+glass, moves away from the face, puts the glass back and goes home — through the same checks.
+
+## Quick start (no robot, no GPU)
+
+```bash
+git clone https://github.com/abdel-2000/so101-carebot.git
+cd so101-carebot
+python3 -m venv .venv && .venv/bin/pip install pytest numpy
+.venv/bin/python main.py --say "voglio bere"          # dry run: full agent pipeline, 28-step plan
+.venv/bin/python -m pytest -q                          # 117 tests run here, the rest skip without optional deps
+```
+
+Optional components (`requirements.txt`):
+
+| Feature | Needs | Flag |
+|---|---|---|
+| Voice in / out | faster-whisper, piper-tts | `--voice --speak` |
+| LLM reasoning | Ollama + Google ADK | `--llm` |
+| Physics simulation + IK | MuJoCo 3.17 + SO-101 scene (not included, see below) | `--backend mujoco` |
+| Fake SO-101 (motor lag, faults) | — | `--backend fake_robot` |
+| Real SO-101 | LeRobot (separate venv), calibration | `--backend lerobot` (read-only unless `--muovi-robot-vero`) |
+| Live mouth tracking | [mouth-tracking](https://github.com/abdel-2000/mouth-tracking) via UDP | `--webcam` |
+
+The MuJoCo scene (SO-101 model + table + glass + person) lives in a separate project and is
+referenced from `config/carebot_v10.json`.
+
+## Results so far (simulation)
+
+- Full drinking cycle in MuJoCo with IK and water-level visualisation; on the fake SO-101 the
+  28-step cycle completes with motor lag below 0.15 rad.
+- Stop tested during sip, near the lips, while lifting and approaching: the arm always returned
+  home, the glass was put back within 0.1 mm, the face was not touched.
+- 202 tests pass in the full environment (117 in the minimal CI environment).
+
+## Honest status
+
+| | |
+|---|---|
+| ✅ | Multi-agent pipeline, Safety Controller, stop + safe return, IK, MuJoCo twin, fake robot |
+| ✅ | LeRobot backend (read-only by default, staged real-robot tests) |
+| ⏳ | Tests on the physical SO-101 (arm not yet delivered) |
+| ⏳ | Glass position from a calibrated real camera (ArUco) — currently from the scene |
+
+**This system is not validated for use with a real person.** Physical tests must follow the
+stages: no person → mannequin → person.
+
+## Related work
+
+- [ros2-security-monitor](https://github.com/abdel-2000/ros2-security-monitor) — multi-agent IDS + IPS for ROS 2
+- [mouth-tracking](https://github.com/abdel-2000/mouth-tracking) — real-time mouth tracking for the drinking target
+
+Version-by-version history (Italian): [`docs/version_history_it.md`](docs/version_history_it.md).
+
+---
+
+## 🇮🇹 In breve
+
+**SO-101 CareBot** è un robot assistivo multi-agente che aiuta una persona a bere.
+La persona dice "voglio bere": il robot trova il bicchiere, pianifica il movimento, chiede conferma,
+porta il bicchiere alla bocca, lo inclina a piccoli sorsi e lo rimette a posto.
+
+- Un LLM locale (Ollama) può **proporre** cosa fare, ma ogni movimento passa da un **Safety Controller
+  deterministico** (regole R1–R16) che l'LLM non può aggirare.
+- La persona può **fermare il braccio in ogni momento**, a voce (italiano, inglese, francese, arabo) o da tastiera,
+  e poi farlo **tornare a casa in sicurezza**.
+- Sviluppato **prima in simulazione** (MuJoCo, robot finto), con un backend LeRobot già pronto per il SO-101 vero
+  (in sola lettura finché non lo si abilita esplicitamente).
+
+Prova veloce: `python main.py --say "voglio bere"`. Il sistema **non** è validato per l'uso con persone reali.
+
+## Author
+
+**Abdellatif** — Robotics & AI · Rome, Italy · [github.com/abdel-2000](https://github.com/abdel-2000)
+
+License: MIT

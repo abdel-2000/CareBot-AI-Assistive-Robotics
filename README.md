@@ -101,6 +101,7 @@ whose fingerprint matches the one the Safety Controller approved — a plan chan
 | R11 | Every decision logged (JSONL) |
 | R12–R14 | Drinking: max tilt, tilt only near the mouth, mouth must be open, contact speed limit |
 | R15 | A new task starts only from HOME with an empty gripper |
+| R17 | Simulated table→robot transform allowed ONLY with simulation backends (dry_run / MuJoCo / Cyberwave Cloud MuJoCo), never with the real robot |
 | R16 | Real-robot stages: `senza_persona` → `manichino` → `persona` (only after 5 logged mannequin cycles) |
 
 Plus a **safe return** after a stop ("riprendi" → "torna a casa" → "sì"): the arm straightens the
@@ -113,7 +114,7 @@ git clone https://github.com/abdel-2000/CareBot-AI-Assistive-Robotics.git
 cd CareBot-AI-Assistive-Robotics
 python3 -m venv .venv && .venv/bin/pip install pytest numpy
 .venv/bin/python main.py --say "voglio bere"          # dry run: full agent pipeline, 28-step plan
-.venv/bin/python -m pytest -q                          # 117 tests run here, the rest skip without optional deps
+.venv/bin/python -m pytest -q                          # tests run here; the ones that need MuJoCo / audio / Cyberwave skip
 ```
 
 Optional components (`requirements.txt`):

@@ -42,6 +42,7 @@ LANG_HINTS = {
 
 REPLIES = {
     "en": {
+        "choose": "I see more than one possible glass: {ids}. Tell me the number.",
         "recover_confirm": "I prepared the safe return: I straighten the glass, move away slowly and put it back. Do you confirm? Say yes.",
         "recovered": "Done: I am back in the start position.",
         "already_home": "I am already in the start position.",
@@ -50,6 +51,7 @@ REPLIES = {
         "not_reached": "The water did not reach your mouth: there is too little in the glass. I put the glass back.",
         "drank": "You had {n} sips. I put the glass back.",
         "confirm": "I found the glass and prepared a safe movement. Do you confirm? Say yes.",
+        "confirm_one": "I found the glass, but the arm can do only ONE sip here (the second is not reachable). Do you confirm one sip? Say yes.",
         "cancelled": "Ok, I will not move.",
         "expired": "Too much time has passed. Ask me again if you want water.",
         "resumed": "Ok, I can move again.",
@@ -62,6 +64,7 @@ REPLIES = {
         "unknown": "Sorry, I did not understand. You can ask me for some water.",
     },
     "it": {
+        "choose": "Vedo più bicchieri possibili: {ids}. Dimmi il numero.",
         "recover_confirm": "Ho preparato il ritorno sicuro: raddrizzo il bicchiere, mi allontano piano e lo rimetto al suo posto. Confermi? Di' sì.",
         "recovered": "Fatto: sono tornato alla posizione di partenza.",
         "already_home": "Sono già nella posizione di partenza.",
@@ -70,6 +73,7 @@ REPLIES = {
         "not_reached": "L'acqua non è arrivata alla bocca: nel bicchiere ce n'è troppo poca. Ho rimesso il bicchiere al suo posto.",
         "drank": "Hai bevuto {n} sorsi. Ho rimesso il bicchiere al suo posto.",
         "confirm": "Ho trovato il bicchiere e preparato un movimento sicuro. Confermi? Di' sì.",
+        "confirm_one": "Ho trovato il bicchiere, ma qui il braccio può fare un solo sorso (il secondo non è raggiungibile). Confermi un sorso? Di' sì.",
         "cancelled": "Va bene, non mi muovo.",
         "expired": "È passato troppo tempo. Chiedimi di nuovo se vuoi l'acqua.",
         "resumed": "Va bene, posso muovermi di nuovo.",
@@ -82,6 +86,7 @@ REPLIES = {
         "unknown": "Scusa, non ho capito. Puoi chiedermi dell'acqua.",
     },
     "fr": {
+        "choose": "Je vois plusieurs verres possibles : {ids}. Dites-moi le numéro.",
         "recover_confirm": "J'ai préparé le retour sûr : je redresse le verre, je m'éloigne doucement et je le remets à sa place. Vous confirmez ? Dites oui.",
         "recovered": "C'est fait : je suis revenu en position de départ.",
         "already_home": "Je suis déjà en position de départ.",
@@ -90,6 +95,7 @@ REPLIES = {
         "not_reached": "L'eau n'est pas arrivée à la bouche : il y en a trop peu dans le verre. J'ai remis le verre à sa place.",
         "drank": "Vous avez bu {n} gorgées. J'ai remis le verre à sa place.",
         "confirm": "J'ai trouvé le verre et préparé un mouvement sûr. Vous confirmez ? Dites oui.",
+        "confirm_one": "J'ai trouvé le verre, mais ici le bras ne peut faire qu'UNE gorgée (la deuxième n'est pas atteignable). Vous confirmez une gorgée ? Dites oui.",
         "cancelled": "D'accord, je ne bouge pas.",
         "expired": "Trop de temps est passé. Redemandez-moi si vous voulez de l'eau.",
         "resumed": "D'accord, je peux bouger à nouveau.",
@@ -102,6 +108,7 @@ REPLIES = {
         "unknown": "Désolé, je n'ai pas compris. Vous pouvez me demander de l'eau.",
     },
     "ar": {
+        "choose": "أرى أكثر من كأس ممكن: {ids}. قل لي الرقم.",
         "recover_confirm": "جهزت الرجوع الآمن: أعدل الكأس، أبتعد ببطء وأعيده إلى مكانه. هل تؤكد؟ قل نعم.",
         "recovered": "تم: عدت إلى وضع البداية.",
         "already_home": "أنا بالفعل في وضع البداية.",
@@ -110,6 +117,7 @@ REPLIES = {
         "not_reached": "لم يصل الماء إلى فمك: الماء في الكأس قليل جدًا. أعدت الكأس إلى مكانه.",
         "drank": "شربت {n} رشفات. أعدت الكأس إلى مكانه.",
         "confirm": "وجدت الكأس وجهزت حركة آمنة. هل تؤكد؟ قل نعم.",
+        "confirm_one": "وجدت الكأس، لكن الذراع يستطيع هنا رشفة واحدة فقط (الثانية غير ممكنة). هل تؤكد رشفة واحدة؟ قل نعم.",
         "cancelled": "حسناً، لن أتحرك.",
         "expired": "مر وقت طويل. اطلب مني مرة أخرى إذا أردت الماء.",
         "resumed": "حسناً، يمكنني التحرك مرة أخرى.",
@@ -206,9 +214,13 @@ def final_text(report: dict, lang: str) -> str:
     if status == "resumed":
         return R["resumed"]
     if status == "awaiting_confirmation":
+        if report.get("sips_reduced") and report.get("sips_planned") == 1:      # V11.4.2
+            return R["confirm_one"]
         return R["confirm"]
     if status == "cancelled":
         return R["cancelled"]
+    if status == "needs_choice":                          # V11.1: più bicchieri possibili
+        return R["choose"].format(ids=", ".join(f"#{i}" for i in report.get("candidates", [])))
     reason = report.get("reason") or report.get("failed_step") or "unknown error"
     if reason.startswith("stopped during motion"):
         return R["stopped_motion"]
@@ -220,4 +232,7 @@ def final_text(report: dict, lang: str) -> str:
         return R["cooldown"]
     if reason.startswith("confirmation expired"):
         return R["expired"]
+    if lang == "en":                              # V12: il motivo detto in inglese (solo traduzione del testo)
+        from i18n import tr
+        reason = tr(reason, force_en=True)
     return R["failed"].format(reason=reason)

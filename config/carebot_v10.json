@@ -47,7 +47,9 @@
         "max_sip_ml": 15.0,
         "_note": "V8.1: livello lungo l'asse dal fondo esterno. Nella scena l'acqua arriva a 59 mm: a 25-32 gradi NON raggiunge il bordo. 80 mm = bicchiere pieno quasi al 90%. Sul robot vero il livello andrà misurato dalla camera."
       }
-    }
+    },
+    "profile_peak_factor": 1.5,
+    "gripper_speed_rad_s": 1.0
   },
   "scene": {
     "objects": {
@@ -73,7 +75,7 @@
   "backend": "dry_run",
   "voice": {
     "stt_model": "small",
-    "stt_device": "cpu",
+    "stt_device": "auto",
     "stt_compute_type": "int8",
     "record_seconds": 4,
     "mic_device": "default",
@@ -103,7 +105,9 @@
     "stop_sure_noise": 0.45,
     "stop_max_noise": 0.6,
     "stop_confirm_s": 2.5,
-    "stop_stt_model": "models/whisper-base"
+    "stop_stt_model": "models/whisper-base",
+    "stop_stt_device": "auto",
+    "_gpu_note": "V11.2.2: 'auto' = GPU (float16) se disponibile, altrimenti CPU (int8). Misura 25/12 Whisper base: GPU 0,05-0,34 s, CPU 2,3-3,3 s per ascolto. Le librerie CUDA 12 stanno in ~/cuda12_libs (avvia.sh)."
   },
   "perception": {
     "source": "config",
@@ -200,7 +204,9 @@
       "max_joint_near_person_rad_s": 0.14,
       "_note": "0.52 rad/s ~ 30 gradi/s e 0.14 ~ 8 gradi/s, come so101_reale_v4/config.json",
       "max_gripper_rad_s": 1.2,
-      "max_contact_m_s": 0.015
+      "max_contact_m_s": 0.015,
+      "profile_peak_factor": 1.5,
+      "_peak_note": "V11.2: i limiti valgono per il PICCO (profilo smoothstep = 1,5 x media). Prima (V6-V11.1) si controllava la media."
     },
     "watchdog": {
       "step_timeout_factor": 2.0,
@@ -231,7 +237,9 @@
     "hold_tolerance_m": 0.04,
     "joint_tolerance_rad": 0.15,
     "max_disturbance_m": 0.01,
-    "max_lip_compression_m": 0.008
+    "max_lip_compression_m": 0.008,
+    "max_grasp_block_rad": 0.08,
+    "_grasp_block_note": "V11.2: se alla presa il braccio resta indietro di più (dita sul bordo del bicchiere) -> STOP prima di sollevare. Misurato 25/12: presa buona 0,001 rad, bloccata 0,13 rad."
   },
   "lerobot": {
     "port": "/dev/ttyACM0",
@@ -277,5 +285,59 @@
     "min_mannequin_cycles": 5,
     "cycles_log": "logs/cicli_robot_vero.jsonl",
     "_note": "V10. time_scale 2 = metà velocità per le prime prove. Stadi R16: senza_persona -> manichino -> persona."
+  },
+  "ugreen": {
+    "_note": "V11: camera UGREEN reale (posizione_bicchiere_v3 --udp 127.0.0.1:5006). Coordinate nel sistema del TAVOLO (cm, origine = centro marker ID0). Z non disponibile.",
+    "udp_host": "127.0.0.1",
+    "udp_port": 5006,
+    "forget_s": 3.0,
+    "selector": {
+      "max_eta_messaggio_s": 0.6,
+      "max_eta_bicchiere_s": 1.5,
+      "min_visto_s": 1.0,
+      "min_confidenza": 0.4,
+      "margine_tavolo_cm": 5.0,
+      "bevande_movimento": [
+        "liquido_trasparente"
+      ],
+      "max_eta_foto_s": 0.7
+    },
+    "tavolo_to_base": {
+      "tipo": "simulata",
+      "_nota": "SIMULATA: deciso da noi per la scena MuJoCo (base del robot 8 cm a destra e 40 cm dietro il centro del marker ID0, assi paralleli). NON misurata. Scelta perché la zona raggiungibile dal ciclo di bevuta (IK) copre i bicchieri della prova reale. Per il SO-101 fisico serve tipo 'fisica_calibrata' (R17).",
+      "base_in_tavolo_cm": [
+        8.0,
+        40.0
+      ],
+      "rotazione_z_deg": 0.0,
+      "z_tavolo_m": 0.0,
+      "altezza_bicchiere_m": 0.09
+    },
+    "max_spostamento_m": 0.02,
+    "watch_max_eta_s": 0.6,
+    "_watch_note": "VisionWatch durante il movimento: STOP se la camera non manda da più di 1,5 s (posizione_bicchiere_v3 su CPU va a circa 1,5 fotogrammi/s)",
+    "watch_max_eta_foto_s": 0.7,
+    "_latenza_note": "V11.2.1: soglie decise dalla MISURA REALE del 25/12 01:40 con la GPU (tools/misura_latenza.py, 60 s, 600 messaggi): 14 fps, intervallo p99 0,277 s (max 0,344), eta foto all'arrivo p99 0,269 s (max 0,336). max_eta_messaggio_s = p99 intervallo + 0,3 = 0,6; max_eta_foto_s = p99 eta + p99 intervallo + 0,2 = 0,7 (più severe di prima). Bicchiere perso (max_eta_bicchiere_s / watch_max_eta_bicchiere_s) resta 1,5 s finché non si misura quanto YOLO 'perde' un bicchiere fermo. Se la GPU torna in CPU (dopo una sospensione) queste soglie faranno rifiutare: è voluto -> sudo rmmod nvidia_uvm && sudo modprobe nvidia_uvm",
+    "watch_max_eta_bicchiere_s": 1.5,
+    "zona_file": "zona_raggiungibile.json"
+  },
+  "adaptive_speed": {
+    "_note": "V11.2: rallenta (mai accelera) vicino a bicchiere, bocca e ostacoli simulati. Il Safety Controller ricontrolla il piano adattato.",
+    "enabled": true,
+    "glass": {
+      "far_m": 0.12,
+      "near_m": 0.03,
+      "min_factor": 0.5
+    },
+    "mouth": {
+      "far_m": 0.2,
+      "near_m": 0.06,
+      "min_factor": 0.6
+    },
+    "obstacles": {
+      "far_m": 0.05,
+      "near_m": 0.01,
+      "min_factor": 0.5
+    }
   }
 }

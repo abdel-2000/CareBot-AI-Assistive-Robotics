@@ -47,7 +47,18 @@ class WhisperSTT:
             raise RuntimeError(
                 "faster-whisper non installato: ~/carebot_venv/bin/pip install -r requirements.txt"
             ) from exc
-        self.model = WhisperModel(model, device=device, compute_type=compute_type)
+        self.device, self.compute_type, self.note = device, compute_type, ""
+        if device == "auto":
+            # V11.2.2: GPU se c'è (misurato 25/12: 0,05-0,34 s per ascolto contro 2,3-3,3 s sulla CPU),
+            # altrimenti CPU. Sulla GPU servono le librerie CUDA 12 (avvia.sh le trova in ~/cuda12_libs).
+            try:
+                self.model = WhisperModel(model, device="cuda", compute_type="float16")
+                self.device, self.compute_type = "cuda", "float16"
+                return
+            except Exception as exc:                       # niente GPU / librerie: si continua sulla CPU
+                self.note = f"GPU non disponibile ({type(exc).__name__}: {str(exc)[:80]}) -> CPU"
+                self.device, self.compute_type = "cpu", "int8"
+        self.model = WhisperModel(model, device=self.device, compute_type=self.compute_type)
 
     def _run(self, wav: Path, language: str | None):
         segments, info = self.model.transcribe(

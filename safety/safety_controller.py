@@ -136,6 +136,10 @@ class SafetyController:
         self.v_joint_person = v.get("max_joint_near_person_rad_s", 0.14)   # ~8 gradi/s
         self.v_gripper = v.get("max_gripper_rad_s", 1.2)
         self.v_contact = v.get("max_contact_m_s", 0.015)
+        # V11.2: i limiti valgono per la velocità di PICCO. L'esecuzione usa un profilo smoothstep
+        # (s = 3u^2 - 2u^3): il picco è 1,5 volte la media del passo. Prima si controllava la media
+        # (trovato il 25/12 misurando la traiettoria: 0,60 rad/s con limite 0,52). 1.0 = vecchio controllo.
+        self.peak = float(v.get("profile_peak_factor", 1.0))
         dr = c.get("drink", {})
         self.max_tilt = dr.get("max_tilt_deg", 40.0)
         w = c.get("watchdog", {})
@@ -243,6 +247,20 @@ class SafetyController:
             return False, f"invalid {name} coordinates: {pos!r}"
         return True, ""
 
+    # ---------------- R17 (V11.1) posizione dalla camera vera ----------------
+    def check_vision_transform(self, transform: dict, backend_name: str) -> tuple[bool, str]:
+        """La trasformazione tavolo->base "simulata" è decisa da noi: vale solo in simulazione/dry-run.
+        Con un backend fisico serve una calibrazione vera ("fisica_calibrata")."""
+        tipo = (transform or {}).get("tipo")
+        if tipo == "simulata" and backend_name not in ("dry_run", "mujoco"):
+            self._log("R17_vision_transform", False, f"{tipo} with {backend_name}")
+            return False, "table->robot transform is SIMULATED: not allowed with a physical robot (calibrate first)"
+        if tipo not in ("simulata", "fisica_calibrata"):
+            self._log("R17_vision_transform", False, str(tipo))
+            return False, f"unknown table->robot transform type: {tipo!r}"
+        self._log("R17_vision_transform", True, f"{tipo} / {backend_name}")
+        return True, ""
+
     def check_mouth(self, mouth: dict, backend_name: str) -> tuple[bool, str]:
         ok, why = self.check_target("mouth", mouth.get("position_m"))
         if not ok:
@@ -285,6 +303,10 @@ class SafetyController:
                 ok, why = self._check_speed(prev, wp)
                 if not ok:
                     return self._reject("R4_velocity", why)
+            elif wp.get("from_joints"):                    # V11.2: anche il primo passo (da HOME)
+                ok, why = self._check_speed({"name": "start", "xyz": None, "joints": wp["from_joints"]}, wp)
+                if not ok:
+                    return self._reject("R4_velocity", why)
             prev = wp
         token = plan_digest(waypoints)
         self._log("plan", True, token[:8])
@@ -296,18 +318,19 @@ class SafetyController:
             return False, f"{b['name']}: missing or invalid duration_s"
         near = bool(a.get("near_person") or b.get("near_person"))
         if a.get("xyz") is not None and b.get("xyz") is not None:
-            v = math.dist(a["xyz"], b["xyz"]) / dt
+            v = math.dist(a["xyz"], b["xyz"]) / dt * self.peak
             lim = self.v_lin_person if near else self.v_lin
             if b.get("contact"):
                 lim = min(lim, self.v_contact)                       # R14: sul labbro
             if v > lim + 1e-9:
-                return False, f"{b['name']}: linear speed {v:.3f} m/s > {lim} m/s" + (" (near person)" if near else "")
+                return False, (f"{b['name']}: {'peak ' if self.peak != 1 else ''}linear speed {v:.3f} m/s > {lim} m/s"
+                               + (" (near person)" if near else ""))
         qa, qb = a.get("joints") or {}, b.get("joints") or {}
         for j in qa.keys() & qb.keys():
-            w = abs(qb[j] - qa[j]) / dt
+            w = abs(qb[j] - qa[j]) / dt * self.peak
             lim = self.v_gripper if j == "gripper" else (self.v_joint_person if near else self.v_joint)
             if w > lim + 1e-9:
-                return False, f"{b['name']}: joint {j} speed {w:.3f} rad/s > {lim} rad/s"
+                return False, f"{b['name']}: {'peak ' if self.peak != 1 else ''}joint {j} speed {w:.3f} rad/s > {lim} rad/s"
         return True, ""
 
     def _reject(self, rule: str, reason: str) -> tuple[bool, str, str]:

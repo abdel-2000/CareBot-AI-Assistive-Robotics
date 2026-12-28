@@ -31,4 +31,14 @@ class Message:
                        payload=payload or {}, task_id=self.task_id, ok=ok, error=error)
 
     def to_json(self) -> str:
-        return json.dumps(asdict(self), ensure_ascii=False)
+        # V11.4.3: il LOG non deve mai far fallire un comando (es. array numpy nello stop): li converte
+        return json.dumps(asdict(self), ensure_ascii=False, default=_plain)
+
+
+def _plain(o):
+    """numpy (array, float32, int64...) -> tipi normali; il resto -> testo."""
+    if hasattr(o, "tolist"):
+        return o.tolist()
+    if hasattr(o, "item"):
+        return o.item()
+    return str(o)

@@ -40,9 +40,17 @@ class MotionAgent(BaseAgent):
         self.gripper_s = robot.get("gripper_s", 1.0)
         self.free_move_s = robot.get("free_move_s", 3.0)
         self.time_scale = 1.0           # V10: >1 = più lento (robot vero: lerobot.time_scale)
+        # V11.2: le durate tengono conto del PICCO del profilo smoothstep (1,5 x la media), così anche la
+        # velocità di picco resta sotto le velocità del piano (e quindi sotto i limiti del Safety Controller)
+        self.peak = float(robot.get("profile_peak_factor", 1.0))
+        self.gripper_speed = robot.get("gripper_speed_rad_s")       # V11.2: None = solo gripper_s
         dr = robot.get("drink", {})
         self.drink = dr.get("enabled", True)
         self.sips = dr.get("sips_deg", [25.0, 32.0])
+        self.sips_cfg = list(self.sips)                     # V11.2: angoli di base (config)
+        self.water_cfg = dr.get("water", {})
+        self.sip_margin_deg = dr.get("sip_margin_deg", 3.0)
+        self.sip_step_deg = dr.get("sip_step_deg", 5.0)
         self.tilt0 = dr.get("approach_tilt_deg", 15.0)
         self.far = dr.get("far_m", 0.08)
         self.close = dr.get("close_m", 0.03)
@@ -67,6 +75,21 @@ class MotionAgent(BaseAgent):
         rim = [mouth[0] - AB[0] * (back + self.gap), mouth[1] - AB[1] * (back + self.gap), mouth[2] + self.lip_dz]
         c = [round(rim[i] - self.H / 2 * v[i] - self.R * n[i], 4) for i in range(3)]
         return c, [round(x, 5) for x in v]
+
+    def sips_for_level(self, level_m, max_tilt_deg):
+        """V11.2: angoli dei sorsi dal livello dell'acqua (STIMATO dalla camera).
+        Mai oltre il limite del Safety Controller (R12): se non basta, errore PRIMA di muovere."""
+        from motion.water import GlassWater
+        w = GlassWater(level_m, self.water_cfg.get("rim_m"), self.water_cfg.get("bottom_m"),
+                       self.water_cfg.get("radius_m"))
+        need = w.tilt_needed_deg()
+        first = need + self.sip_margin_deg
+        if first > max_tilt_deg:
+            return None, (f"water level too low ({level_m * 1000:.0f} mm, estimated): it reaches the lips only at "
+                          f"{need:.0f} deg, safety max is {max_tilt_deg:.0f} deg")
+        s1 = max(self.sips_cfg[0], first)
+        s2 = min(max_tilt_deg, max(self.sips_cfg[-1], s1 + self.sip_step_deg))
+        return [round(s1, 1), round(s2, 1)], ""
 
     def drink_steps(self, mouth, AB) -> list[dict]:
         P = True
@@ -124,20 +147,85 @@ class MotionAgent(BaseAgent):
         self.say("Calculating trajectory.")
         glass = msg.payload["glass_m"]
         mouth = msg.payload["mouth_m"]
+        self.sips = list(self.sips_cfg)
+        sip_note = None
+        options = [list(self.sips_cfg)]
+        if msg.payload.get("water_level_m") is not None:            # V11.2: livello stimato dalla camera
+            sips, err = self.sips_for_level(msg.payload["water_level_m"], msg.payload.get("max_tilt_deg", 40.0))
+            if sips is None:
+                return msg.reply("plan_result", ok=False, error=err)
+            options = self.sip_options(sips)                         # V11.4.2: dal più ricco al più semplice
+            self.sips, sip_note = sips, f"sips {sips} deg from estimated water level"
         for label, p in (("glass", glass), ("mouth", mouth)):
             d = math.dist(self.base, p)
             if d > self.reach:
                 return msg.reply("plan_result", ok=False,
                                  error=f"{label} out of reach ({d:.3f} m > {self.reach:.3f} m)")
-        wps = self.waypoints(glass, mouth)
         planner = "cartesian_v1"
-        if self.kin is not None:
+        tried = []
+        reduced = False
+        for k, sips in enumerate(options):
+            # V11.4.2: ogni opzione = TUTTA la traiettoria (presa, sorsi, ritorno del bicchiere, HOME) con la IK
+            # e gli STESSI limiti articolari; i sorsi non raggiungibili non si "forzano": si prova con meno sorsi
+            self.sips = list(sips)
+            wps = self.waypoints(glass, mouth)
+            if self.kin is None:
+                break
             err = self._add_joints(wps)
-            if err:
-                return msg.reply("plan_result", ok=False, error=err)
-            planner = "so101_ik_v7"
-        self._timing(wps)
-        return msg.reply("plan_result", {"waypoints": wps, "planner": planner})
+            if not err:
+                planner = "so101_ik_v7"
+                reduced = len(sips) < len(options[0])
+                break
+            tried.append({"sips_deg": list(sips), "error": err})
+            sip_fail = " sip" in err or err.startswith("IK cannot reach sip")
+            if not sip_fail or k == len(options) - 1:          # errore NON dei sorsi, o finite le opzioni: rifiuto
+                if len(tried) > 1:
+                    err = f"no executable sip: {err} (tried {[t['sips_deg'] for t in tried]})"
+                return msg.reply("plan_result", {"sip_attempts": tried}, ok=False, error=err)
+        if self.kin is not None and self.peak != 1.0:
+            # V11.2: il primo passo parte da HOME (R15): durata anche dai giunti HOME -> approach,
+            # e il Safety Controller controlla anche questo passo (prima nessuno lo controllava)
+            from motion.kinematics import HOME, SO101Kinematics
+            start = {"name": "start", "xyz": None, "gripper": "open",
+                     "joints": SO101Kinematics.as_dict(list(HOME), "open")}
+            self._timing([start] + wps)
+            wps[0]["from_joints"] = start["joints"]
+        else:
+            self._timing(wps)
+        out = {"waypoints": wps, "planner": planner}
+        if sip_note:
+            out["sips_deg"], out["sip_note"] = self.sips, sip_note
+            out["sip_attempts"] = tried
+            if reduced:
+                out["sips_reduced"] = True
+                out["sip_note"] = (f"only {len(self.sips)} sip at {self.sips} deg: the planned "
+                                   f"{options[0]} deg is not reachable by the arm here (IK / joint limits)")
+                self.say(f"Only {len(self.sips)} sip is executable ({self.sips[0]:.0f} deg): "
+                         f"the second sip is not reachable by the arm here.")
+        return msg.reply("plan_result", out)
+
+    def _at_joint_limit(self, q, tol: float = 1e-3) -> str:
+        from motion.kinematics import JOINTS
+        lo, hi = getattr(self.kin.ik, "lo", None), getattr(self.kin.ik, "hi", None)
+        if lo is None or hi is None:
+            return ""
+        for j, v, a, b in zip(JOINTS, q, lo, hi):
+            if v <= a + tol or v >= b - tol:
+                return j
+        return ""
+
+    def sip_options(self, sips: list[float]) -> list[list[float]]:
+        """V11.4.2: piani di sorsi da provare, in ordine. Il primo sorso NON scende mai sotto l'angolo
+        che serve al livello d'acqua (+ margine): se non è raggiungibile, nessun sorso è possibile.
+        1) i 2 sorsi calcolati; 2) 2 sorsi con il secondo più vicino al primo; 3) 1 solo sorso."""
+        out = [list(sips)]
+        if len(sips) >= 2:
+            s1, s2 = sips[0], sips[-1]
+            mid = round(s1 + (s2 - s1) / 2, 1)
+            if mid - s1 >= 2.0:
+                out.append([s1, mid])
+            out.append([s1])
+        return out
 
     # ------------------------------------------------------------------
     def _add_joints(self, wps: list[dict], q_start=None, holding_start: bool = False) -> str:
@@ -158,6 +246,12 @@ class MotionAgent(BaseAgent):
                 q, err, dev = self.kin.solve_axis(wp["xyz"], wp["axis"], q)     # bevuta: asse inclinato voluto
                 if err > self.kin.max_error or dev > 3.0:
                     return (f"IK cannot reach {wp['name']} ({err * 1000:.1f} mm, axis {dev:.1f} deg): "
+                            f"tilt {wp.get('tilt_deg')} deg not possible here")
+                # V11.4.2: una soluzione "appoggiata" al limite articolare (quello già ridotto del margine del
+                # Safety Controller) non è eseguibile: la consideriamo NON raggiungibile (limiti NON allargati)
+                at = self._at_joint_limit(q)
+                if at:
+                    return (f"IK cannot reach {wp['name']}: joint {at} at its limit, "
                             f"tilt {wp.get('tilt_deg')} deg not possible here")
                 wp["ik_error_mm"] = round(err * 1000, 2)
             else:
@@ -249,17 +343,20 @@ class MotionAgent(BaseAgent):
                 continue
             near = prev.get("near_person") or wp.get("near_person")
             t = self.min_step_s
+            pk = self.peak
             if prev.get("xyz") is not None and wp.get("xyz") is not None:
-                t = max(t, math.dist(prev["xyz"], wp["xyz"]) / (self.speed_person if near else self.speed))
+                t = max(t, math.dist(prev["xyz"], wp["xyz"]) * pk / (self.speed_person if near else self.speed))
             else:
                 t = max(t, self.free_move_s)
             if prev.get("joints") and wp.get("joints"):
                 dq = max(abs(wp["joints"][j] - prev["joints"][j]) for j in wp["joints"] if j != "gripper")
-                t = max(t, dq / (self.jspeed_person if near else self.jspeed))
+                t = max(t, dq * pk / (self.jspeed_person if near else self.jspeed))
+                if self.gripper_speed and "gripper" in wp["joints"] and "gripper" in prev["joints"]:
+                    t = max(t, abs(wp["joints"]["gripper"] - prev["joints"]["gripper"]) * pk / self.gripper_speed)
             if prev.get("gripper") != wp.get("gripper"):
                 t = max(t, self.gripper_s)
             if wp.get("contact") and prev.get("xyz") and wp.get("xyz"):
-                t = max(t, math.dist(prev["xyz"], wp["xyz"]) / self.contact_speed)    # sul labbro: lentissimo
+                t = max(t, math.dist(prev["xyz"], wp["xyz"]) * pk / self.contact_speed)    # sul labbro: lentissimo
             if "tilt_deg" in wp:
                 t = max(t, abs(wp["tilt_deg"] - prev.get("tilt_deg", 0.0)) / self.tilt_speed)
             t = max(t, wp.get("hold_s", 0.0))

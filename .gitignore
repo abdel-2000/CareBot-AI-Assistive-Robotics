@@ -8,3 +8,19 @@ logs/
 .venv/
 *_venv/
 .env
+
+# V12.2 release: big or local-only files
+models/
+*.pt
+*.onnx
+*.mkv
+*.webm
+runs/
+BACKUP*/
+backup*/
+*.tar.gz
+*.zip
+!logs/.gitkeep
+# secrets (the Cyberwave key lives in ~/.config/cyberwave/api_key)
+api_key
+*.key

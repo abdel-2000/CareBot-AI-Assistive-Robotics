@@ -33,6 +33,21 @@ class GlassWater:
         w = ((cfg or {}).get("robot", {}).get("drink", {}) or {}).get("water", {})
         return cls(w.get("fill_level_m"), w.get("rim_m"), w.get("bottom_m"), w.get("radius_m"), w.get("max_sip_ml"))
 
+    def set_fraction(self, frac: float, source: str = "stimato_spill") -> float:
+        """V11.2: livello dal riempimento misurato dalla camera (0..1 dell'altezza del bicchiere).
+        Da chiamare SOLO prima di un ciclo (braccio in HOME, pinza vuota). Dato STIMATO, non misurato in mm."""
+        frac = min(1.0, max(0.0, float(frac)))
+        self.level = min(self.rim, max(self.bottom, frac * self.rim))
+        self.start_level = self.level
+        self.sips = []
+        self.level_source = source
+        return self.level
+
+    def tilt_needed_deg(self, level: float | None = None) -> float:
+        """Inclinazione a cui l'acqua arriva al bordo (stesso modello di min_tilt_deg)."""
+        lv = self.level if level is None else level
+        return math.degrees(math.atan(max(0.0, self.rim - lv) / self.R))
+
     @property
     def area_m2(self) -> float:
         return math.pi * self.R ** 2

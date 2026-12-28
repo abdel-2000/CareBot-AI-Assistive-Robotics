@@ -37,15 +37,34 @@ def make_speaker(cfg: dict):
 def make_stt(cfg: dict):
     from voice.stt import WhisperSTT
     v = cfg["voice"]
-    print(f"[voce] carico Whisper '{v['stt_model']}' su {v['stt_device']} ...")
+    print(f"[voce] carico Whisper '{v['stt_model']}' ({v['stt_device']}) ...")
     t0 = time.time()
     stt = WhisperSTT(v["stt_model"], v["stt_device"], v["stt_compute_type"])
+    print(f"[voce] Whisper su {stt.device.upper()} ({stt.compute_type})" + (f" — {stt.note}" if stt.note else ""))
     print(f"[voce] pronto in {time.time() - t0:.1f} s\n")
     return stt
 
 
+def _cloud_banner(backend, cfg: dict, pay: bool) -> None:
+    """V11.5: controllo GRATIS del cloud e dove mettere il bicchiere VERO perché coincida con quello del cloud."""
+    import numpy as np
+    print("[cyberwave] backend: " + backend.label)
+    L = backend.link
+    if L is None:
+        print("[cyberwave] NON collegato: CareBot funziona solo con il gemello locale.\n")
+        return
+    e = L.home_error_rad()
+    print(f"[cyberwave] ambiente OK, giunti del SO-101 nel cloud {L.GJ}")
+    print(f"[cyberwave] SO-101 nel twin: {'in HOME' if e < 0.08 else f'NON in HOME (scarto {np.degrees(e):.0f} gradi): ~/cwml_venv/bin/python ~/home_so101_v1/home_so101.py --esegui'}")
+    print("[cyberwave] scena: i bicchieri del cloud SEGUONO la camera (solo con il robot in HOME, pinza vuota, "
+          "calibrazione valida, dati recenti e simulazione cloud spenta). Backup: ~/BACKUP_CYBERWAVE, "
+          "ripristino: tools/ripristina_scena_cyberwave.py")
+    print("[cyberwave] " + ("A PAGAMENTO: dopo il tuo 'sì' parte il MuJoCo del cloud (~1-2 min di avvio)." if pay else
+                           "SOLO CONTROLLO (gratis): nessuna simulazione cloud. Per eseguire: aggiungi --accetto-costo") + "\n")
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="SO-101 CareBot V9")
+    ap = argparse.ArgumentParser(description="SO-101 CareBot V12 (English / Italiano)")
     src = ap.add_mutually_exclusive_group()
     src.add_argument("--say", help="frase dell'utente come testo")
     src.add_argument("--wav", type=Path, help="file audio WAV da trascrivere con Whisper")
@@ -53,6 +72,8 @@ def main() -> int:
     ap.add_argument("--speak", action="store_true", help="risposte a voce con Piper")
     ap.add_argument("--lang", choices=["it", "en", "fr", "ar"],
                     help="forza la lingua del microfono (es. --lang it); senza: la riconosce Whisper")
+    ap.add_argument("--ui", choices=["it", "en"],
+                    help="V12: lingua del terminale (default: en con --lang en, altrimenti config ui_lang o it)")
     ap.add_argument("--seconds", type=int, help="secondi di registrazione (default dal config)")
     ap.add_argument("--sim", action="store_true",
                     help="V3: bicchiere (YOLOE) e bocca dalla scena MuJoCo di so101_bere_v4")
@@ -62,13 +83,20 @@ def main() -> int:
                     help="V5: cervello LLM (Google ADK + Ollama). Se Ollama non risponde: regole fisse")
     ap.add_argument("--webcam", action="store_true",
                     help="V4: bocca da mouth_tracking_v1 via UDP (avvialo prima con --udp 127.0.0.1:5005)")
+    ap.add_argument("--ugreen", action="store_true",
+                    help="V11.1: bicchiere dalla camera UGREEN vera (posizione_bicchiere_v3 --udp 127.0.0.1:5006); "
+                         "trasformazione tavolo->robot SIMULATA: solo con dry_run / mujoco")
+    ap.add_argument("--salva-traiettoria", default="",
+                    help="V11.2: con --backend mujoco salva la traiettoria approvata ED eseguita (per Cyberwave)")
     ap.add_argument("--ik", action="store_true", help="V7: giunti veri con la IK del SO-101 (serve MuJoCo)")
     ap.add_argument("--port", default=None, help="V10: porta del SO-101 (es. /dev/ttyACM0)")
     ap.add_argument("--muovi-robot-vero", action="store_true",
                     help="V10: con --backend lerobot il robot VERO si muove (altrimenti SOLA LETTURA)")
     ap.add_argument("--stadio", choices=["senza_persona", "manichino", "persona"], default=None,
                     help="V10 R16: stadio delle prove sul robot vero")
-    ap.add_argument("--backend", choices=["dry_run", "mujoco", "lerobot", "fake_robot"], default=None,
+    ap.add_argument("--accetto-costo", action="store_true",
+                    help="V11.5: con --backend cyberwave esegue DAVVERO nel cloud (A PAGAMENTO). Senza: solo controllo gratis")
+    ap.add_argument("--backend", choices=["dry_run", "mujoco", "cyberwave", "lerobot", "fake_robot"], default=None,
                     help="dry_run (default) oppure mujoco = simulazione fisica LOCALE (attiva anche --ik)")
     ap.add_argument("--video", default="", help="con --backend mujoco: salva il video (es. logs/carebot_v7.mp4)")
     ap.add_argument("--no-stop-keys", action="store_true",
@@ -82,6 +110,8 @@ def main() -> int:
     args = ap.parse_args()
 
     cfg = load_config()
+    import i18n                                   # V12: SOLO la lingua dei messaggi (nessun algoritmo cambia)
+    i18n.set_lang(args.ui or ("en" if args.lang == "en" else cfg.get("ui_lang", "it")))
     speaker = make_speaker(cfg) if (args.speak or args.voice) else None
     client = make_scene_client(cfg, no_yolo=args.no_yolo) if args.sim else None
     if client:
@@ -93,6 +123,16 @@ def main() -> int:
         listener = MouthUDPListener(h["udp_host"], h["udp_port"]).start()
         print(f"[webcam] in ascolto su {h['udp_host']}:{h['udp_port']} "
               f"(mouth_tracking.py --udp {h['udp_host']}:{h['udp_port']})\n")
+    cups_listener = None
+    if args.ugreen:                                                    # V11.1
+        from vision.cups_udp import CupsUDPListener
+        u = cfg.get("ugreen", {})
+        cups_listener = CupsUDPListener(u.get("udp_host", "127.0.0.1"), u.get("udp_port", 5006),
+                                        forget_s=u.get("forget_s", 3.0)).start()
+        print(f"[ugreen] in ascolto su {cups_listener.host}:{cups_listener.port} "
+              f"(cd ~/posizione_bicchiere_v3 && ./avvia.sh --udp {cups_listener.host}:{cups_listener.port})")
+        print(f"[ugreen] trasformazione tavolo->robot: {u.get('tavolo_to_base', {}).get('tipo', '?').upper()}\n")
+        time.sleep(1.5)
     backend_name = args.backend or cfg.get("backend", "dry_run")
     if args.video and not args.viewer:
         import os
@@ -111,7 +151,7 @@ def main() -> int:
             print("  - QUALSIASI TASTO = STOP mentre si muove       - velocità ridotta (time_scale",
                   lr.get("time_scale", 2.0), ")")
             print("!" * 70)
-            if input("Scrivi MUOVI per continuare: ").strip() != "MUOVI":
+            if input(i18n.tr("Scrivi MUOVI per continuare: ")).strip() != "MUOVI":
                 print("Annullato: nessun movimento.")
                 return 0
             if not lr.get("calibrated", False):
@@ -119,8 +159,12 @@ def main() -> int:
                       "Prima: python -m backends.leggi_so101 --port ...")
         cfg["_move_real_robot"] = move
         args.ik = True
+    cloud = backend_name == "cyberwave"                                # V11.5
+    if cloud:
+        cfg["_cloud_pay"] = bool(args.accetto_costo)
+        args.real_time = True
     kin = None
-    if args.ik or backend_name == "mujoco":
+    if args.ik or backend_name in ("mujoco", "cyberwave"):
         kin = make_kinematics(cfg)
         print(f"[ik] SO-101: {cfg['motion']['scene_xml']}\n")
     backend = make_backend(backend_name, args.verbose, cfg, video=args.video, viewer=args.viewer,
@@ -128,11 +172,14 @@ def main() -> int:
     if backend_name in ("lerobot", "fake_robot"):
         print(f"[robot] {backend.label}\n[robot] posizione del bicchiere: dalla scena (mettilo nello stesso punto"
               f" sul tavolo vero)\n")
-    if backend_name == "mujoco":
+    if cloud:
+        _cloud_banner(backend, cfg, args.accetto_costo)
+        backend_name = "mujoco"                                        # da qui: è una simulazione MuJoCo (cloud + locale)
+    elif backend_name == "mujoco":
         print(f"[mujoco] simulazione LOCALE (nessun robot, nessun cloud)"
               f"{'  video: ' + args.video if args.video else ''}\n")
     bus = build(cfg, log=not args.no_log, verbose=args.verbose, speaker=speaker, scene_client=client,
-                mouth_listener=listener, kinematics=kin, backend=backend)
+                mouth_listener=listener, kinematics=kin, backend=backend, cups_listener=cups_listener)
 
     # ---- V9: STOP DURANTE IL MOVIMENTO ----
     from safety.stop_monitor import KeyboardStop, StopMonitor, VoiceStop
@@ -155,17 +202,28 @@ def main() -> int:
             if sm and sm != cfg["voice"]["stt_model"]:     # V9.0.4: modello più veloce solo per lo stop
                 from voice.stt import WhisperSTT
                 print(f"[stop] carico Whisper '{sm}' per lo stop a voce ...")
-                stop_model = WhisperSTT(sm, cfg["voice"].get("stt_device", "cpu"),
+                stop_model = WhisperSTT(sm, cfg["voice"].get("stop_stt_device", cfg["voice"].get("stt_device", "cpu")),
                                         cfg["voice"].get("stt_compute_type", "int8"))
+                print(f"[stop] Whisper dello STOP su {stop_model.device.upper()} ({stop_model.compute_type})"
+                      + (f" — ATTENZIONE: {stop_model.note}" if stop_model.note else ""))
             else:
                 stop_model = stop_stt
             sources.append(VoiceStop(stop_model, cfg["voice"], verbose=True))   # stampa cosa sente
+    if cups_listener is not None:                                      # V11.1: STOP se la camera non è affidabile
+        from vision.vision_watch import VisionWatch
+        orch = bus.agents["orchestrator"]
+        sources.append(VisionWatch(cups_listener, lambda: orch.selected_cup, lambda: bus.agents["execution"].backend,
+                                   table_to_base=bus.agents["perception"].table_to_base,
+                                   max_age_s=cfg.get("ugreen", {}).get("watch_max_eta_s", 1.5),
+                                   max_photo_age_s=cfg.get("ugreen", {}).get("watch_max_eta_foto_s"),
+                                   max_cup_age_s=cfg.get("ugreen", {}).get("watch_max_eta_bicchiere_s", 1.5)))
     safety = bus.agents["orchestrator"].safety
     bus.agents["execution"].monitor = StopMonitor(safety, backend, sources)
     names = [type(x).__name__ for x in sources]
     print("[stop] mentre il braccio si muove: "
           + ("QUALSIASI TASTO = STOP" if "KeyboardStop" in names else "tastiera NON attiva")
           + (" | voce: 'basta' / 'stop' = STOP" if "VoiceStop" in names else "")
+          + (" | camera: STOP se dati vecchi, marker persi, bicchiere tolto/spostato" if "VisionWatch" in names else "")
           + ". Poi 'riprendi' per sbloccare.\n")
     if backend_name == "mujoco" and not args.real_time:
         print("[stop] consiglio: aggiungi --real-time, altrimenti la simulazione è più veloce della realtà"
@@ -182,7 +240,23 @@ def main() -> int:
         else:
             print(f"[llm] Ollama non risponde su {L['ollama_url']}: uso le regole fisse (avvia: ollama serve)\n")
 
+    live = None
+    if cups_listener is not None and hasattr(backend, "place_cups"):  # V11.3.1: gemello in diretta
+        from vision.live_twin import LiveTwin
+        live = LiveTwin(cups_listener, bus.agents["perception"].table_to_base, backend,
+                        zone=bus.agents["perception"].zone).start()
+        print("[gemello] in diretta: MuJoCo segue i bicchieri della camera mentre aspetto un comando")
+        z = bus.agents["perception"].zone
+        print(f"[gemello] zona: {'zona_raggiungibile.json (' + str(sum(c[2] for c in z['celle'])) + ' celle verdi)' if z else 'MANCANTE (copia zona_raggiungibile.json)'}"
+              " | vista 'UGREEN view' (approssimata): tasti [ ] per cambiare vista, Esc = vista libera, 9 = scritte sì/no\n")
+
     def run(text: str, lang: str | None = None) -> None:
+        if live is None:
+            return _run(text, lang)
+        with live.busy():                                              # niente gemello in diretta durante i comandi
+            return _run(text, lang)
+
+    def _run(text: str, lang: str | None = None) -> None:
         print(f"Human{f' [{lang}]' if lang else ''}: {text}\n")
         if brain is not None:
             from agents.conversation_agent import guess_lang, match
@@ -196,6 +270,23 @@ def main() -> int:
                 print(f"[llm] errore ({type(exc).__name__}: {exc}): uso le regole fisse\n")
         report = user_says(bus, text, lang)
         print(f"[report] {report.payload}\n")
+        if not report.ok:                                              # V11.4.3: mai più report vuoti muti
+            print(f"[errore] {report.error}\n")
+        ad = bus.agents["orchestrator"].last_adaptive                     # V11.2
+        if ad and ad.get("enabled") and report.payload.get("status") == "awaiting_confirmation":
+            ch = ad["changed"]
+            print(f"[velocità adattiva] {len(ch)} passi rallentati, durata {ad['total_before_s']} s -> "
+                  f"{ad['total_after_s']} s (ostacoli: {ad['obstacles']})")
+            for c in ch[:12]:
+                print(f"    {c['name']:<16} x{c['factor']}  ({c['reason']})  {c['from_s']} s -> {c['to_s']} s")
+            print()
+        if cups_listener is not None:                                  # V11.1
+            seen = [m for m in bus.history if m.intent == "object_result" and m.task_id == report.payload.get("task_id")]
+            if seen and seen[-1].ok:
+                p = seen[-1].payload
+                c = p["cup"]
+                print(f"[ugreen] bicchiere #{c['id']} {c['contenuto']} tavolo X={c['X_cm']} Y={c['Y_cm']} cm -> robot "
+                      f"{p['position_m']} m  (trasformazione {p['transform']['tipo'].upper()}, Z non misurata)\n")
         if client:
             seen = [m for m in bus.history if m.intent == "object_result" and m.task_id == report.payload.get("task_id")]
             if seen and seen[-1].ok:
@@ -241,10 +332,12 @@ def main() -> int:
         stt = stop_stt or make_stt(cfg)
         secs = args.seconds or cfg["voice"]["record_seconds"]
         wav = ROOT / "logs" / "last_input.wav"
-        print(f"Premi INVIO e parla per {secs} secondi. 's'+INVIO = STOP, 'r'+INVIO = riprendi, 'exit' = esci.\n")
+        print(f"Premi INVIO e parla per {secs} secondi. 's'+INVIO = STOP, 'r'+INVIO = riprendi, 'exit' = esci.")
+        print("ATTENZIONE: mentre il braccio si muove QUALSIASI tasto (anche INVIO) = STOP. "
+              "Aspetta la fine del movimento prima di premere INVIO.\n")
         while True:
             try:
-                cmd = input("[INVIO = registra] ").strip().lower()
+                cmd = input(i18n.tr("[INVIO = registra] ")).strip().lower()
             except (EOFError, KeyboardInterrupt):
                 print()
                 break
@@ -260,7 +353,7 @@ def main() -> int:
             record_wav(wav, secs, cfg["voice"]["mic_device"])
             run_audio(wav, stt)
     else:
-        print("CareBot V10.0.1 — scrivi una richiesta, 'exit' per uscire.\n")
+        print("CareBot V12.2 — scrivi una richiesta, 'exit' per uscire.\n")
         while True:
             try:
                 text = input("> ").strip()
@@ -273,6 +366,10 @@ def main() -> int:
                 run(text)
     if listener:
         listener.stop()
+    if live is not None:
+        live.stop()
+    if cups_listener is not None:
+        cups_listener.stop()
     if hasattr(backend, "close"):
         out = backend.close()
         if out:
@@ -297,6 +394,9 @@ def main() -> int:
             r = rep[k]
             print(f"[mujoco] {k}: inclinato {r['tilt_deg']} gradi, bordo-labbro {r['rim_to_lip_mm']} mm,"
                   f" labbro spinto {r['lip_mm']} mm, faccia {r['face']}")
+    if args.salva_traiettoria and getattr(backend, "traj", None):     # V11.2
+        from tools.esporta_traiettoria import salva
+        print(f"[cyberwave] traiettoria salvata: {salva(args.salva_traiettoria, bus, backend)}")
     if bus.log_path:
         print(f"Log salvato in: {bus.log_path}")
     return 0

@@ -25,6 +25,45 @@ class ExecutionAgent(BaseAgent):
         self.safety = safety
         self.monitor = None        # V9: StopMonitor (tastiera / voce) attivo SOLO mentre il braccio si muove
 
+    def on_sync_scene(self, msg: Message) -> Message:
+        """V11.1: il gemello mette i bicchieri dove li vede la camera (solo backend con una scena)."""
+        place = getattr(self.backend, "place_cups", None)
+        if place is None:
+            r = {"ok": True, "note": f"{getattr(self.backend, 'name', '?')}: no scene to sync"}
+        else:
+            r = place(msg.payload["glass_m"], msg.payload.get("others_m", []), msg.payload.get("others"))
+            if not r.get("ok"):
+                return msg.reply("scene_synced", ok=False, error=r.get("error", "scene sync failed"))
+            self.say(f"Digital twin synced with the camera: {r['placed']} cups placed, {r['moved_away']} moved away."
+                     + "".join(f" | {d.get('corpo', '?')} = {d.get('contenuto')}"
+                               + (f" {d['liquido_mm']} mm" if d.get("liquido_mm") else "")
+                               + (" (blu)" if d.get("bicchiere") else "") for d in r.get("dressed", [])))
+        # V11.2: livello dell'acqua STIMATO dalla camera, solo qui (HOME, pinza vuota), mai durante la presa
+        frac = msg.payload.get("level_frac")
+        water = getattr(self.backend, "water", None)
+        if frac is not None and water is not None:
+            if getattr(self.backend, "holding", False):
+                return msg.reply("scene_synced", ok=False, error="water level sync refused: holding the glass")
+            r["water_level_m"] = round(water.set_fraction(frac), 4)
+            r["water_level_source"] = "stimato_spill"
+            if hasattr(self.backend, "_update_water"):
+                self.backend._update_water()
+            self.say(f"Simulated water level set from the camera: {frac * 100:.0f}% -> {r['water_level_m'] * 1000:.0f} mm "
+                     f"(estimated).")
+        tbl = msg.payload.get("table")
+        if tbl and hasattr(self.backend, "show_table"):
+            self.backend.show_table(tbl)
+        if tbl and tbl.get("overlay") and hasattr(self.backend, "set_overlay"):
+            self.backend.set_overlay(tbl["overlay"])                       # V11.4: solo visualizzazione
+        return msg.reply("scene_synced", r)
+
+    def on_plan_distances(self, msg: Message) -> Message:
+        """V11.2: distanze robot-ostacoli per ogni waypoint del piano (solo backend con gemello)."""
+        f = getattr(self.backend, "plan_distances", None)
+        if f is None:
+            return msg.reply("plan_distances", {"distances": None})
+        return msg.reply("plan_distances", {"distances": f(msg.payload["waypoints"])})
+
     def on_execute(self, msg: Message) -> Message:
         if self.safety is None:
             return msg.reply("execution_result", ok=False, error="no safety controller: refusing to move")
@@ -40,6 +79,10 @@ class ExecutionAgent(BaseAgent):
         if getattr(self.backend, "stopped", False) and hasattr(self.backend, "rearm"):
             self.backend.rearm()          # V9.1: piano nuovo, approvato, dopo "riprendi" (verify è già passato)
         self.say(f"Executing task in {self.backend.label}.")
+        if hasattr(self.backend, "before_execute"):          # V11.5: controlli del cloud PRIMA di muovere
+            ok, why = self.backend.before_execute(waypoints)
+            if not ok:
+                return msg.reply("execution_result", {"executed": [], "stopped_at": None}, ok=False, error=why)
         if self.monitor is not None:
             self.monitor.start(self.backend)
         try:

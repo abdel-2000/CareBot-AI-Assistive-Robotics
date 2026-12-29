@@ -20,7 +20,9 @@ and the person can **stop the arm at any time** by voice (5 languages) or keyboa
 (YOLO + SPILL liquid detection + ArUco table calibration). CareBot plans locally (voice, perception, IK, Safety
 Controller, local MuJoCo twin) and the **SO-101 in Cyberwave Cloud MuJoCo** executes the drinking cycle, step by step.
 
-🎬 **Demo video (3 min 35 s):** _add the link here (YouTube / Drive)_
+🎬 **Demo video (3 min 35 s):** https://www.youtube.com/watch?v=JkZhsrb0pkE
+
+[![CareBot demo video](https://img.youtube.com/vi/JkZhsrb0pkE/hqdefault.jpg)](https://www.youtube.com/watch?v=JkZhsrb0pkE)
 
 | What | Result in the official cloud run (28 Dec 2026, 23:57–00:01) |
 |---|---|
@@ -101,8 +103,8 @@ whose fingerprint matches the one the Safety Controller approved — a plan chan
 | R11 | Every decision logged (JSONL) |
 | R12–R14 | Drinking: max tilt, tilt only near the mouth, mouth must be open, contact speed limit |
 | R15 | A new task starts only from HOME with an empty gripper |
-| R17 | Simulated table→robot transform allowed ONLY with simulation backends (dry_run / MuJoCo / Cyberwave Cloud MuJoCo), never with the real robot |
 | R16 | Real-robot stages: `senza_persona` → `manichino` → `persona` (only after 5 logged mannequin cycles) |
+| R17 | Simulated table→robot transform allowed ONLY with simulation backends (dry_run / MuJoCo / Cyberwave Cloud MuJoCo), never with the real robot |
 
 Plus a **safe return** after a stop ("riprendi" → "torna a casa" → "sì"): the arm straightens the
 glass, moves away from the face, puts the glass back and goes home — through the same checks.
